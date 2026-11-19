@@ -15,6 +15,10 @@
 //                      "openrouter/mistralai/mistral-large". The gateway adds
 //                      the OpenRouter key stored on it (Provider Keys, alias
 //                      "default"); OpenRouter bills that account directly.
+//   "nous/Model"       a model on the Nous Portal, such as "nous/Hermes-4-405B".
+//                      The gateway's custom provider "nous" forwards it to
+//                      Nous's API and adds the Nous key stored on the gateway
+//                      (Provider Keys, alias "default"); Nous bills its credits.
 const DEFAULT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 // Shown on /v1/models. Any other catalog id still works if asked for by name.
@@ -35,21 +39,31 @@ const LISTED_MODELS = [
   "google/gemini-3.8-flash",
   "xai/grok-4.6",
   "alibaba/qwen3.8-max",
+  // Nous Portal, billed to Nous credits once its key is on the gateway
+  "nous/Hermes-4-405B",
+  "nous/Hermes-4-70B",
 ];
+
+// Providers reached through the gateway with a key stored on it.
+const PASSTHROUGH = {
+  "openrouter/": { provider: "openrouter", label: "OpenRouter", endpoints: ["chat/completions", "v1/chat/completions"] },
+  "nous/": { provider: "custom-nous", label: "Nous Portal", endpoints: ["v1/chat/completions"] },
+};
 
 function listedModels(env) {
   const extra = String(env.EXTRA_MODELS || "").split(",").map((m) => m.trim()).filter(Boolean);
   return [...new Set([...LISTED_MODELS, ...extra])];
 }
 
-async function viaOpenRouter(env, model, body, wantsStream) {
+async function viaPassthrough(env, prefix, model, body, wantsStream) {
+  const route = PASSTHROUGH[prefix];
   const { stream: _s, stream_options: _so, ...rest } = body;
-  const query = { ...rest, model: model.slice("openrouter/".length) };
+  const query = { ...rest, model: model.slice(prefix.length) };
   const gateway = env.AI.gateway(env.AI_GATEWAY_ID);
   let res;
-  for (const endpoint of ["chat/completions", "v1/chat/completions"]) {
+  for (const endpoint of route.endpoints) {
     res = await gateway.run({
-      provider: "openrouter",
+      provider: route.provider,
       endpoint,
       headers: { "content-type": "application/json", "cf-aig-metadata": JSON.stringify({ app: env.APP_NAME || "agents" }) },
       query,
@@ -59,12 +73,12 @@ async function viaOpenRouter(env, model, body, wantsStream) {
   const text = await res.text();
   if (!res.ok) {
     const hint = res.status === 401 || /key|credential|auth/i.test(text)
-      ? " Add an OpenRouter key under AI Gateway > agents > Provider Keys."
+      ? " Add a " + route.label + " key under AI Gateway > agents > Provider Keys."
       : "";
-    return json({ error: { message: "OpenRouter (" + model + "): " + text.slice(0, 300) + hint } }, res.status === 401 ? 400 : res.status);
+    return json({ error: { message: route.label + " (" + model + "): " + text.slice(0, 300) + hint } }, res.status === 401 ? 400 : res.status);
   }
   let completion;
-  try { completion = JSON.parse(text); } catch { return json({ error: { message: "OpenRouter sent an unreadable answer." } }, 502); }
+  try { completion = JSON.parse(text); } catch { return json({ error: { message: route.label + " sent an unreadable answer." } }, 502); }
   return wantsStream ? asStream(completion) : json(completion);
 }
 
@@ -122,11 +136,12 @@ export async function handleWorkersAI(request, env) {
   let body;
   try { body = await request.json(); } catch { return json({ error: { message: "Request body must be JSON." } }, 400); }
   const wantsStream = body.stream === true;
-  if (typeof body.model === "string" && body.model.startsWith("openrouter/")) {
+  const prefix = typeof body.model === "string" ? Object.keys(PASSTHROUGH).find((p) => body.model.startsWith(p)) : undefined;
+  if (prefix) {
     try {
-      return await viaOpenRouter(env, body.model, body, wantsStream);
+      return await viaPassthrough(env, prefix, body.model, body, wantsStream);
     } catch (err) {
-      return json({ error: { message: "OpenRouter: " + String(err && err.message ? err.message : err).slice(0, 300) } }, 502);
+      return json({ error: { message: PASSTHROUGH[prefix].label + ": " + String(err && err.message ? err.message : err).slice(0, 300) } }, 502);
     }
   }
   if (isThirdParty(body.model)) {
