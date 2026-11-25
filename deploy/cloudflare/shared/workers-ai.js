@@ -19,6 +19,10 @@
 //                      The gateway's custom provider "nous" forwards it to
 //                      Nous's API and adds the Nous key stored on the gateway
 //                      (Provider Keys, alias "default"); Nous bills its credits.
+//   "metaai/model"     a Meta Model API model, such as "metaai/muse-spark-1.3".
+//                      The gateway's custom provider "meta" forwards it to
+//                      api.meta.ai with the Meta key stored on the gateway
+//                      (Provider Keys, alias "default"); Meta bills that account.
 const DEFAULT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 // Shown on /v1/models. Any other catalog id still works if asked for by name.
@@ -42,12 +46,16 @@ const LISTED_MODELS = [
   // Nous Portal, billed to Nous credits once its key is on the gateway
   "nous/Hermes-4-405B",
   "nous/Hermes-4-70B",
+  // Meta Model API (Muse), billed to the Meta developer account once its key is on the gateway
+  "metaai/muse-spark-1.3",
+  "metaai/muse-wonder-1.0",
 ];
 
 // Providers reached through the gateway with a key stored on it.
 const PASSTHROUGH = {
   "openrouter/": { provider: "openrouter", label: "OpenRouter", endpoints: ["chat/completions", "v1/chat/completions"] },
   "nous/": { provider: "custom-nous", label: "Nous Portal", endpoints: ["v1/chat/completions"] },
+  "metaai/": { provider: "custom-meta", label: "Meta Model API", endpoints: ["v1/chat/completions"] },
 };
 
 function listedModels(env) {
